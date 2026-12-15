@@ -1,4 +1,4 @@
-# agent-view-tmux
+# claude-agents-view-tmux
 
 *This project is vibe-coded: Claude wrote it.*
 
