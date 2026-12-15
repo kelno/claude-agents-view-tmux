@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Claude Code's agent view in a tmux split: the list stays in the left pane, and the session you open shows in the right pane.
 
-  avwrap [OPTIONS]  attach to the "agents" session, creating it first if it doesn't exist; OPTIONS go to `claude agents` (e.g. --cwd DIR)
-  avwrap stop       kill the avwrap tmux server (the Claude Code sessions themselves keep running)
+  avwrap [OPTIONS]  go to the tmux session "agents", creating it first if it doesn't exist; OPTIONS go to `claude agents` (e.g. --cwd DIR)
+  avwrap stop       close the "agents" session and remove avwrap's bindings (the Claude Code sessions themselves keep running)
   avwrap key P K    called by the Enter and Right bindings with the pane P and the key K that was pressed
   avwrap click P Y  called by the click binding with the pane P and the row Y that was clicked
 
-It runs on its own tmux server (socket "avwrap"), so no other tmux session sees its bindings.
+It runs on your usual tmux server. Its bindings act only in the list's pane, and let everything else through, but it turns on tmux's
+mouse option for the whole server, since tmux only lets a binding see clicks with it on. Set AVWRAP_TMUX_SOCKET to use another server
+(`tmux -L <name>`), as tests do.
 
 Agent view opens a session on Enter, Right or a click, inside its own process, with no hook or command to replace. So tmux catches
 those first. In the pane that holds the list (the one with the @avwrap-target option), the script reads the screen. When the key or
@@ -21,7 +23,7 @@ import shlex
 import subprocess
 import sys
 
-SOCKET = "avwrap"
+SOCKET = os.environ.get("AVWRAP_TMUX_SOCKET", "")  # empty: the default tmux server
 SESSION = "agents"
 LIST_TITLE = "claude agents"  # agent view's terminal title ends with this while it shows the list ("2 awaiting input · claude agents")
 OPENING_KEYS = ("Enter", "Right")  # the keys agent view opens the selected session on
@@ -30,13 +32,39 @@ log = logging.getLogger("avwrap")
 OPENING_FOOTERS = ("enter to open", "enter to return", "enter to attach")  # the footer when Enter would open the selected row
 
 
+TMUX = ["tmux", "-L", SOCKET] if SOCKET else ["tmux"]
+
+
 def tmux(*args: str, check: bool = False) -> str:
-    return subprocess.run(["tmux", "-L", SOCKET, *args], capture_output=True, text=True, check=check).stdout
+    return subprocess.run([*TMUX, *args], capture_output=True, text=True, check=check).stdout
+
+
+def bind(script: str) -> None:
+    """Install the bindings, each run, so a restarted tmux server gets them back."""
+    for key in OPENING_KEYS:
+        tmux(
+            "bind-key", "-n", key, "if-shell", "-F", "#{!=:#{@avwrap-target},}",
+            f"run-shell -b 'python3 {script} key #{{pane_id}} {key}'", f"send-keys {key}",
+        )  # fmt: skip
+    # Only a click in the list's pane runs the script; anywhere else it does what tmux's default binding does.
+    tmux("set-option", "-g", "mouse", "on")
+    tmux(
+        "bind-key", "-n", "MouseDown1Pane", "if-shell", "-F", "-t", "=", "#{!=:#{@avwrap-target},}",
+        f"if-shell -t = 'python3 {script} click #{{pane_id}} #{{mouse_y}}' 'select-pane -t =' 'select-pane -t = ; send-keys -M'",
+        "select-pane -t = ; send-keys -M",
+    )  # fmt: skip
+
+
+def unbind() -> None:
+    """Put back what bind() changed: tmux has no root binding for Enter or Right, and this is its default click binding."""
+    for key in OPENING_KEYS:
+        tmux("unbind-key", "-n", key)
+    tmux("bind-key", "-n", "MouseDown1Pane", "select-pane -t = ; send-keys -M")
+    tmux("set-option", "-gu", "mouse")
 
 
 def start(agent_args: list[str]) -> None:
-    if subprocess.run(["tmux", "-L", SOCKET, "has-session", "-t", SESSION], check=False, capture_output=True).returncode != 0:
-        script = os.path.realpath(__file__)
+    if subprocess.run([*TMUX, "has-session", "-t", SESSION], check=False, capture_output=True).returncode != 0:
         shell = os.environ.get("SHELL", "sh")
         # Left slot: agent view, reopened if it exits. Right slot: a shell until a session is opened.
         agents = " ".join(["claude", "agents", *(shlex.quote(a) for a in agent_args)])
@@ -45,22 +73,11 @@ def start(agent_args: list[str]) -> None:
         left = tmux("display", "-p", "-t", f"{SESSION}:0.0", "#{pane_id}").strip()
         right = tmux("split-window", "-h", "-P", "-F", "#{pane_id}", "-t", left, shell).strip()
         tmux("set-option", "-p", "-t", left, "@avwrap-target", right)
-        for key in OPENING_KEYS:
-            tmux(
-                "bind-key", "-n", key, "if-shell", "-F", "#{!=:#{@avwrap-target},}",
-                f"run-shell -b 'python3 {script} key #{{pane_id}} {key}'", f"send-keys {key}",
-            )  # fmt: skip
-        # tmux only lets a binding see clicks with its mouse option on, which is why this server turns it on.
-        tmux("set-option", "-g", "mouse", "on")
-        tmux(
-            "bind-key", "-n", "MouseDown1Pane", "if-shell", "-t", "=",
-            f"python3 {script} click #{{pane_id}} #{{mouse_y}}",
-            "select-pane -t =", "select-pane -t = ; send-keys -M",
-        )  # fmt: skip
         tmux("select-pane", "-t", left)
+    bind(os.path.realpath(__file__))
     if os.environ.get("TMUX"):
-        sys.exit("You're inside tmux. Run avwrap from a terminal that isn't in tmux, or detach first.")
-    os.execvp("tmux", ["tmux", "-L", SOCKET, "attach", "-t", SESSION])
+        os.execvp(TMUX[0], [*TMUX, "switch-client", "-t", SESSION])
+    os.execvp(TMUX[0], [*TMUX, "attach", "-t", SESSION])
 
 
 def sessions_named(shown: str, *flags: str) -> list[dict]:
@@ -146,7 +163,8 @@ if __name__ == "__main__":
     os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
     logging.basicConfig(filename=LOG_PATH, level=logging.INFO, format="%(asctime)s %(message)s")
     if len(sys.argv) == 2 and sys.argv[1] == "stop":
-        tmux("kill-server")
+        unbind()
+        tmux("kill-session", "-t", SESSION)
     elif len(sys.argv) == 4 and sys.argv[1] == "key" and sys.argv[3] in OPENING_KEYS:
         key(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "click":

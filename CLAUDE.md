@@ -15,10 +15,10 @@ Made by agents while building it, not tenets, so they can change.
 
 - Input is caught by tmux bindings and the screen is read, because agent view (Claude Code 2.1.337) opens a session inside its own process, with no hook, setting or command to replace. If Claude Code adds a hook for it, use that instead.
 - When avwrap isn't sure what a key or click is on, it passes it to agent view, which then opens the session in place. Opening the wrong session would be worse.
-- avwrap runs on its own tmux server, so its root-table bindings and `mouse on` never reach the user's other tmux sessions.
+- avwrap runs on the user's usual tmux server, so `agents` shows in `tmux ls` like any other session. Its root-table bindings check for the list's pane (`@avwrap-target`) before doing anything, and fall back to tmux's defaults elsewhere. `mouse on` does reach every session, which the owner accepted (2026-12-15). `avwrap stop` puts tmux's defaults back. `AVWRAP_TMUX_SOCKET` moves it all to another server, for tests.
 - Sessions are looked up with `claude agents --json --all`, since plain `--json` leaves out some finished sessions that agent view still lists, and `claude attach` brings those back.
 - Pressing the left arrow in the right pane gives a second agent view there. That's `claude attach`'s own behaviour, left as is.
 
 ## Checks
 
-There are no tests. After a change, try it in a throwaway tmux server: Enter, the right arrow and a click on a session row open it on the right, and typing a new task, headers and the right pane behave as in plain agent view. `uvx ruff check` and `uvx ruff format` keep the script clean.
+There are no tests. After a change, try it in a throwaway tmux server (`AVWRAP_TMUX_SOCKET=<name>`), with a throwaway session listed through `--cwd`: Enter, the right arrow and a click on a session row open it on the right, and typing a new task, headers and the right pane behave as in plain agent view, and `avwrap stop` leaves tmux's default bindings and `mouse off` on a server that keeps other sessions. `uvx ruff check` and `uvx ruff format` keep the script clean.
