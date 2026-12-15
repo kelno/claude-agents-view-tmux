@@ -3,14 +3,14 @@
 
   avwrap [OPTIONS]  go to the tmux session "agents", creating it first if it doesn't exist; OPTIONS go to `claude agents` (e.g. --cwd DIR)
   avwrap stop       close the "agents" session and remove avwrap's bindings (the Claude Code sessions themselves keep running)
-  avwrap key P K    called by the Enter and Right bindings with the pane P and the key K that was pressed
+  avwrap key P K    called by the Enter, Right and Ctrl+Right bindings with the pane P and the key K that was pressed
   avwrap click P Y  called by the click binding with the pane P and the row Y that was clicked
 
 It runs on your usual tmux server. Its bindings act only in the list's pane, and let everything else through, but it turns on tmux's
 mouse option for the whole server, since tmux only lets a binding see clicks with it on. Set AVWRAP_TMUX_SOCKET to use another server
 (`tmux -L <name>`), as tests do.
 
-Agent view opens a session on Enter, Right or a click, inside its own process, with no hook or command to replace. So tmux catches
+Agent view opens a session on Enter, Right, Ctrl+Right or a click, inside its own process, with no hook or command to replace. So tmux catches
 those first. In the pane that holds the list (the one with the @avwrap-target option), the script reads the screen. When the key or
 click is on exactly one session row, it looks up that row's session id in `claude agents --json --all` and runs `claude attach <id>` in the
 target pane. In every other case, and in every other pane, the key or click goes through to agent view unchanged.
@@ -26,7 +26,7 @@ import sys
 SOCKET = os.environ.get("AVWRAP_TMUX_SOCKET", "")  # empty: the default tmux server
 SESSION = "agents"
 LIST_TITLE = "claude agents"  # agent view's terminal title ends with this while it shows the list ("2 awaiting input · claude agents")
-OPENING_KEYS = ("Enter", "Right")  # the keys agent view opens the selected session on
+OPENING_KEYS = ("Enter", "Right", "C-Right")  # the keys agent view opens the selected session on
 LOG_PATH = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "avwrap.log")
 log = logging.getLogger("avwrap")
 OPENING_FOOTERS = ("enter to open", "enter to return", "enter to attach")  # the footer when Enter would open the selected row

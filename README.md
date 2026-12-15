@@ -20,7 +20,7 @@ Agent view itself draws the list and keeps all its features. This tool changes o
 
 It takes you to the tmux session `agents`, creating it first if it doesn't exist: from a plain terminal it attaches, and from inside tmux it switches your client there. Run it again later to come back to the same session. Options after `avwrap` go to `claude agents`, so `./avwrap --cwd ~/code` lists only the sessions started under `~/code`.
 
-In the left pane, open a session the way you would in agent view: Enter, the right arrow, or a click on its row. It opens in the right pane. Opening another session replaces it there, and the session you left keeps running.
+In the left pane, open a session the way you would in agent view: Enter, the right arrow, Ctrl+right arrow, or a click on its row. It opens in the right pane. Opening another session replaces it there, and the session you left keeps running.
 
 `./avwrap stop` closes the `agents` session and puts back tmux's own bindings and mouse setting. Your Claude Code sessions keep running.
 
@@ -30,7 +30,7 @@ The two panes are a normal tmux window, so resize or rearrange them as you like.
 
 Agent view opens a session inside its own process. There is no hook, setting or command to replace, so avwrap catches the input before agent view sees it:
 
-1. tmux binds Enter, the right arrow and the left click.
+1. tmux binds Enter, the right arrow, Ctrl+right arrow and the left click.
 2. In the list pane, avwrap reads the screen. If the key or click lands on exactly one session row, it looks up that session's id with `claude agents --json --all` and runs `claude attach <id>` in the right pane.
 3. In every other case the input goes to agent view unchanged: typing a new task, headers, the right pane, a row it can't match.
 

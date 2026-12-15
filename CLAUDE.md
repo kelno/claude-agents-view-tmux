@@ -7,7 +7,7 @@ Set by the owner. Only the owner adds, changes or removes one.
 1. Wrap agent view, never recreate it. Agent view draws the list and keeps all its features, and avwrap only changes what happens when a session is opened.
 2. avwrap fills two slots, the list on the left and the opened session on the right. How they're laid out is the user's to arrange.
 3. One tmux session with a fixed name, so the user can always come back to it, created when it doesn't exist.
-4. Every way agent view opens a session opens it on the right: Enter, the right arrow and a click.
+4. Every way agent view opens a session opens it on the right: Enter, the right arrow, Ctrl+right arrow and a click.
 
 ## Decisions
 
@@ -21,4 +21,4 @@ Made by agents while building it, not tenets, so they can change.
 
 ## Checks
 
-There are no tests. After a change, try it in a throwaway tmux server (`AVWRAP_TMUX_SOCKET=<name>`), with a throwaway session listed through `--cwd`: Enter, the right arrow and a click on a session row open it on the right, and typing a new task, headers and the right pane behave as in plain agent view, and `avwrap stop` leaves tmux's default bindings and `mouse off` on a server that keeps other sessions. `uvx ruff check` and `uvx ruff format` keep the script clean.
+There are no tests. After a change, try it in a throwaway tmux server (`AVWRAP_TMUX_SOCKET=<name>`), with a throwaway session listed through `--cwd`: Enter, the right arrow, Ctrl+right arrow and a click on a session row open it on the right, and typing a new task, headers and the right pane behave as in plain agent view, and `avwrap stop` leaves tmux's default bindings and `mouse off` on a server that keeps other sessions. `uvx ruff check` and `uvx ruff format` keep the script clean.
