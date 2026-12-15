@@ -1,0 +1,49 @@
+# agent-view-tmux
+
+*This project is vibe-coded: Claude wrote it.*
+
+Claude Code's agent view (`claude agents`) in a tmux split. The list stays in the left pane, and the session you open shows in the right pane, instead of taking the list's place.
+
+Agent view itself draws the list and keeps all its features. This tool changes only where an opened session shows.
+
+## Requirements
+
+- Claude Code with agent view (tested with 2.1.337)
+- tmux 3.2 or later (tested with 3.7b)
+- Python 3.10 or later, as `python3`
+
+## Use
+
+Run it from a terminal that isn't inside tmux:
+
+```sh
+./avwrap
+```
+
+It attaches you to the tmux session `agents`, creating it first if it doesn't exist. Run it again later to come back to the same session. Options after `avwrap` go to `claude agents`, so `./avwrap --cwd ~/code` lists only the sessions started under `~/code`.
+
+In the left pane, open a session the way you would in agent view: Enter, the right arrow, or a click on its row. It opens in the right pane. Opening another session replaces it there, and the session you left keeps running.
+
+`./avwrap stop` closes avwrap's tmux server. Your Claude Code sessions keep running.
+
+The two panes are a normal tmux window, so resize or rearrange them as you like.
+
+## How it works
+
+Agent view opens a session inside its own process. There is no hook, setting or command to replace, so avwrap catches the input before agent view sees it:
+
+1. tmux binds Enter, the right arrow and the left click.
+2. In the list pane, avwrap reads the screen. If the key or click lands on exactly one session row, it looks up that session's id with `claude agents --json --all` and runs `claude attach <id>` in the right pane.
+3. In every other case the input goes to agent view unchanged: typing a new task, headers, the right pane, a row it can't match.
+
+avwrap runs on its own tmux server (socket `avwrap`), so your other tmux sessions never see these bindings. That server turns on tmux's `mouse` option, since tmux only lets a binding see clicks with it on. Hold Shift to select text with the mouse there.
+
+## Limits
+
+- It reads agent view's screen: the `❯` marker on the selected row, the footer, and the pane title. A Claude Code update can change those. avwrap then passes the input through, and sessions open in place as they do without it.
+- It matches a row to a session by name. When the pane is too narrow to show the whole name and two sessions could match, the session opens in place.
+- Pressing the left arrow in the right pane opens a second agent view there, because that's what `claude attach` does.
+
+## License
+
+MIT
