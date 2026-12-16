@@ -5,6 +5,7 @@
   avwrap stop       close the "agents" session and remove avwrap's bindings (the Claude Code sessions themselves keep running)
   avwrap key P K    called by the Enter, Right and Ctrl+Right bindings with the pane P and the key K that was pressed
   avwrap click P Y  called by the click bindings with the pane P and the row Y that was clicked
+  avwrap watch P S  started after S opened on the right, to log a session opening in place in the list's pane P
 
 It runs on your usual tmux server. Its bindings act only in the list's pane, and let everything else through, but it turns on tmux's
 mouse option for the whole server, since tmux only lets a binding see clicks with it on. Set AVWRAP_TMUX_SOCKET to use another server
@@ -23,6 +24,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 SOCKET = os.environ.get("AVWRAP_TMUX_SOCKET", "")  # empty: the default tmux server
 SESSION = "agents"
@@ -37,6 +39,7 @@ LOG_PATH = os.path.join(STATE_DIR, "avwrap.log")
 # tmux's own bindings for the keys avwrap takes over, saved the first time, so `avwrap stop` puts back exactly what was there.
 DEFAULTS_PATH = os.path.join(STATE_DIR, f"avwrap-tmux-defaults{'-' + SOCKET if SOCKET else ''}.conf")
 log = logging.getLogger("avwrap")
+WATCH_DELAYS = (0.3, 1.0, 2.0, 3.0)  # seconds after a session opens on the right that watch() looks at the list's pane
 OPENING_FOOTERS = ("enter to open", "enter to return", "enter to attach")  # the footer when Enter would open the selected row
 
 
@@ -156,6 +159,9 @@ def attach_row(pane: str, row: str) -> bool:
     shell = os.environ.get("SHELL", "sh")
     tmux("respawn-pane", "-k", "-t", target, f"claude attach {hits[0]['id']}; exec {shell}")
     log.info("opened %s on the right: %r", hits[0]["id"], shown)
+    # Sessions have opened in place right after one opened on the right, with nothing let through. Watch the list's pane for a
+    # moment so the log says when, which may show what does it. A short-lived child, so the binding isn't held up.
+    subprocess.Popen([sys.executable, os.path.realpath(__file__), "watch", pane, shown], start_new_session=True)
     return True
 
 
@@ -195,6 +201,17 @@ def click(pane: str, y: int) -> bool:
     return attach_row(pane, rows[y])
 
 
+def watch(pane: str, opened: str) -> None:
+    """Log it if the list's pane shows a session within a few seconds of avwrap opening `opened` on the right."""
+    start = time.monotonic()
+    for delay in WATCH_DELAYS:
+        time.sleep(max(0.0, delay - (time.monotonic() - start)))
+        title = tmux("display", "-p", "-t", pane, "#{pane_title}").strip()
+        if not title.endswith(LIST_TITLE):
+            log.warning("opened in place: the list's pane shows %r %.1fs after %r opened on the right", title, delay, opened)
+            return
+
+
 if __name__ == "__main__":
     # Why a key or click went to agent view, so a session that opened in place can be explained afterwards.
     os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
@@ -204,6 +221,8 @@ if __name__ == "__main__":
         tmux("kill-session", "-t", SESSION)
     elif len(sys.argv) == 4 and sys.argv[1] == "key" and sys.argv[3] in OPENING_KEYS:
         key(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 4 and sys.argv[1] == "watch":
+        watch(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "click":
         try:
             opened = click(sys.argv[2], int(sys.argv[3]))
