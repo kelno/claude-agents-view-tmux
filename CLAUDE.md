@@ -5,7 +5,7 @@ This repository is AI-managed. These rules are for its owner's own agents and do
 Set by the owner. Only the owner adds, changes or removes one.
 
 1. Wrap agent view, never recreate it. Agent view draws the list and keeps all its features, and avwrap only changes what happens when a session is opened.
-2. avwrap fills two slots, the list on the left and the opened session on the right. How they're laid out is the user's to arrange.
+2. avwrap fills two slots, the list on the left and the opened session on the right. When avwrap creates the session, the list is 49 columns wide and the right pane takes the rest (2026-12-16). After that, how they're laid out is the user's to arrange.
 3. One tmux session with a fixed name, so the user can always come back to it, created when it doesn't exist.
 4. Every way agent view opens a session opens it on the right: Enter, the right arrow, Ctrl+right arrow and a click.
 
@@ -20,6 +20,7 @@ Made by agents while building it, not tenets, so they can change.
 - tmux's own bindings for the keys avwrap takes over are read once, before avwrap's first bind, into `~/.local/state/avwrap-tmux-defaults.conf`, and are what avwrap does outside the list's pane and what `avwrap stop` puts back.
 - Every key or click that goes to agent view instead of the right pane, and every session opened on the right, is logged in `~/.local/state/avwrap.log`, so a session opened in place can be explained afterwards. After each session it opens on the right, `avwrap watch` checks the list's pane for three seconds and logs any session that shows there, with how long after.
 - The list's end is found from the "describe a task" box's two rule lines. A capture has come back without them (owner, 2026-12-16), which made a click read as below the list and opened the session in place. So `screen()` captures again briefly when they're missing, and without them every line counts, with `row_name()` telling session rows from the rest.
+- The session is created at the size of the terminal or tmux client that will show it, because tmux scales both panes when a client of another size attaches, which turned the list's 49 columns into 127 on a 236-column screen.
 - When a session opens on the right, avwrap moves the keyboard to the right pane, as prefix + arrow would (owner, 2026-12-16), and the user clicks or switches back to the list.
 - Sessions are looked up with `claude agents --json --all`, since plain `--json` leaves out some finished sessions that agent view still lists, and `claude attach` brings those back.
 - Pressing the left arrow in the right pane gives a second agent view there. That's `claude attach`'s own behaviour, left as is.

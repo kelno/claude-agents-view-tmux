@@ -28,6 +28,7 @@ import time
 
 SOCKET = os.environ.get("AVWRAP_TMUX_SOCKET", "")  # empty: the default tmux server
 SESSION = "agents"
+LIST_WIDTH = 49  # columns of the list on the left when avwrap creates the session (owner, 2026-12-16)
 LIST_TITLE = "claude agents"  # agent view's terminal title ends with this while it shows the list ("2 awaiting input · claude agents")
 OPENING_KEYS = ("Enter", "Right", "C-Right")  # the keys agent view opens the selected session on
 # A double or triple click sends its later presses as SecondClick1Pane and TripleClick1Pane, never as MouseDown1Pane, and
@@ -100,15 +101,27 @@ def unbind() -> None:
     tmux("set-option", "-gu", "mouse")
 
 
+def client_size() -> list[str]:
+    """new-session's size options for the client about to show the session.
+
+    The session is created at that size because tmux scales both panes when a client of another size attaches.
+    """
+    if os.environ.get("TMUX") and not SOCKET:  # switch-client: the client running this tmux, not this pane's terminal
+        width, _, height = tmux("display", "-p", "#{client_width} #{client_height}").strip().partition(" ")
+        return ["-x", width, "-y", height] if width.isdigit() and height.isdigit() else []
+    return ["-x", "-", "-y", "-"] if sys.stdin.isatty() else []
+
+
 def start(agent_args: list[str]) -> None:
     if subprocess.run([*TMUX, "has-session", "-t", SESSION], check=False, capture_output=True).returncode != 0:
         shell = os.environ.get("SHELL", "sh")
         # Left slot: agent view, reopened if it exits. Right slot: a shell until a session is opened.
         agents = " ".join(["claude", "agents", *(shlex.quote(a) for a in agent_args)])
         list_loop = f"while :; do {agents}; printf 'Agent view closed. Press Enter to reopen it.'; read -r _; done"
-        tmux("new-session", "-d", "-s", SESSION, "-n", "agents", "bash", "-c", list_loop, check=True)
+        tmux("new-session", "-d", *client_size(), "-s", SESSION, "-n", "agents", "bash", "-c", list_loop, check=True)
         left = tmux("display", "-p", "-t", f"{SESSION}:0.0", "#{pane_id}").strip()
         right = tmux("split-window", "-h", "-P", "-F", "#{pane_id}", "-t", left, shell).strip()
+        tmux("resize-pane", "-t", left, "-x", str(LIST_WIDTH))  # the right slot takes the rest
         tmux("set-option", "-p", "-t", left, "@avwrap-target", right)
         tmux("select-pane", "-t", left)
     bind(os.path.realpath(__file__))
