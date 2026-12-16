@@ -39,6 +39,8 @@ LOG_PATH = os.path.join(STATE_DIR, "avwrap.log")
 # tmux's own bindings for the keys avwrap takes over, saved the first time, so `avwrap stop` puts back exactly what was there.
 DEFAULTS_PATH = os.path.join(STATE_DIR, f"avwrap-tmux-defaults{'-' + SOCKET if SOCKET else ''}.conf")
 log = logging.getLogger("avwrap")
+FRAME_RETRIES = 3  # captures screen() takes again when the task box's frame is missing
+FRAME_RETRY_DELAY = 0.05  # seconds between them
 WATCH_DELAYS = (0.3, 1.0, 2.0, 3.0)  # seconds after a session opens on the right that watch() looks at the list's pane
 OPENING_FOOTERS = ("enter to open", "enter to return", "enter to attach")  # the footer when Enter would open the selected row
 
@@ -126,6 +128,15 @@ def sessions_named(shown: str, *flags: str) -> list[dict]:
     return [s for s in sessions if s["name"] == shown] or [s for s in sessions if s["name"].startswith(shown)]
 
 
+def row_name(row: str) -> str | None:
+    """The session name shown on a list row, or None when the row isn't a session (a header, the task box, the footer)."""
+    parts = row[2:].split(" ", 1)  # a session row starts with one status glyph, then the name
+    if not row.startswith(("❯ ", "  ")) or len(parts) != 2 or len(parts[0]) != 1 or parts[0].isalnum():
+        return None
+    shown = parts[1].split("  ")[0].rstrip("…").strip()  # the name ends at the double space before the summary
+    return shown if len(shown) >= 3 else None
+
+
 def attach_row(pane: str, row: str) -> bool:
     """Open the session shown on this list row in the target pane.
 
@@ -140,13 +151,9 @@ def attach_row(pane: str, row: str) -> bool:
     if not target or not title.endswith(LIST_TITLE):
         log.info("passed: pane title %r isn't the list's", title)
         return False
-    parts = row[2:].split(" ", 1)  # a session row starts with one status glyph, then the name
-    if not row.startswith(("❯ ", "  ")) or len(parts) != 2 or len(parts[0]) != 1 or parts[0].isalnum():
+    shown = row_name(row)
+    if shown is None:
         log.info("passed: not a session row: %r", row.strip())
-        return False
-    shown = parts[1].split("  ")[0].rstrip("…").strip()  # the name ends at the double space before the summary
-    if len(shown) < 3:
-        log.info("passed: name too short to match: %r", shown)
         return False
     # Finished sessions only show up with --all, along with older sessions of the same name (a restarted "Chief*"), which agent
     # view folds away. So a name matching several sessions goes to the one plain --json lists.
@@ -165,19 +172,44 @@ def attach_row(pane: str, row: str) -> bool:
     return True
 
 
+def framed(lines: list[str]) -> bool:
+    return sum(line.startswith("────") for line in lines) >= 2
+
+
+def screen(pane: str) -> list[str]:
+    """The list's pane as it shows now, every line kept so a click's row number matches.
+
+    A capture has come back without the task box's frame, the two rule lines list_rows() relies on, maybe while agent view redraws
+    (owner, 2026-12-16), so capture again briefly before going on without it.
+    """
+    lines = tmux("capture-pane", "-p", "-t", pane).splitlines()
+    for _ in range(FRAME_RETRIES):
+        if framed(lines):
+            return lines
+        time.sleep(FRAME_RETRY_DELAY)
+        lines = tmux("capture-pane", "-p", "-t", pane).splitlines()
+    if not framed(lines):
+        shown = [line.strip()[:50] for line in lines if line.strip()]
+        log.info("no task box on screen: %d lines, first %r, last %r", len(shown), shown[:3], shown[-1:])
+    return lines
+
+
 def list_rows(lines: list[str]) -> list[str]:
-    """The lines above the "describe a task" box, whose two rule lines come last; its own ❯ is not a session row."""
+    """The lines above the "describe a task" box, whose two rule lines come last; its own ❯ is not a session row.
+
+    Without the box on screen every line counts, and row_name() still tells session rows from the rest.
+    """
     rules = [i for i, line in enumerate(lines) if line.startswith("────")]
-    return lines[: rules[-2]] if len(rules) >= 2 else []
+    return lines[: rules[-2]] if len(rules) >= 2 else lines
 
 
 def key(pane: str, pressed: str) -> None:
     """Open the selected session on the right, or pass the key to agent view. On an error the key still goes through, and tmux shows it."""
     opened = False
     try:
-        lines = [line for line in tmux("capture-pane", "-p", "-t", pane).splitlines() if line.strip()]
+        lines = [line for line in screen(pane) if line.strip()]
         footer = lines[-1].strip() if lines else ""
-        rows = [line for line in list_rows(lines) if line.startswith("❯ ")]
+        rows = [line for line in list_rows(lines) if line.startswith("❯ ") and row_name(line) is not None]
         if not footer.startswith(OPENING_FOOTERS):
             log.info("passed %s: footer %r", pressed, footer[:40])
         elif len(rows) != 1:
@@ -194,7 +226,7 @@ def key(pane: str, pressed: str) -> None:
 
 def click(pane: str, y: int) -> bool:
     """Open the session on the clicked row on the right. Returns False to have tmux pass the click to agent view."""
-    rows = list_rows(tmux("capture-pane", "-p", "-t", pane).splitlines())
+    rows = list_rows(screen(pane))
     if y >= len(rows):
         log.info("passed click: line %d is below the list's %d lines (the task box or the footer)", y, len(rows))
         return False
