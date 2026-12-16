@@ -178,6 +178,9 @@ def key(pane: str, pressed: str) -> None:
             log.info("passed %s: %d selected rows", pressed, len(rows))
         else:
             opened = attach_row(pane, rows[0])
+    except Exception:
+        log.exception("passed %s: avwrap failed", pressed)  # logged here too, since tmux shows run-shell's output only briefly
+        raise
     finally:
         if not opened:
             tmux("send-keys", "-t", pane, pressed)
@@ -187,7 +190,8 @@ def click(pane: str, y: int) -> bool:
     """Open the session on the clicked row on the right. Returns False to have tmux pass the click to agent view."""
     rows = list_rows(tmux("capture-pane", "-p", "-t", pane).splitlines())
     if y >= len(rows):
-        return False  # below the list: the task box or the footer
+        log.info("passed click: line %d is below the list's %d lines (the task box or the footer)", y, len(rows))
+        return False
     return attach_row(pane, rows[y])
 
 
@@ -204,6 +208,7 @@ if __name__ == "__main__":
         try:
             opened = click(sys.argv[2], int(sys.argv[3]))
         except (subprocess.CalledProcessError, ValueError) as error:  # if-shell hides the output, so show the error in tmux
+            log.exception("passed click: avwrap failed")
             tmux("display-message", f"avwrap: {error}")
             opened = False
         sys.exit(0 if opened else 1)  # the binding drops the click on 0 and passes it on otherwise
