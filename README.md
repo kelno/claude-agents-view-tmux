@@ -22,7 +22,7 @@ It takes you to the tmux session `agents`, creating it first if it doesn't exist
 
 In the left pane, open a session the way you would in agent view: Enter, the right arrow, Ctrl+right arrow, or a click on its row. It opens in the right pane. Opening another session replaces it there, and the session you left keeps running.
 
-`./avwrap stop` closes the `agents` session and puts back tmux's own bindings and mouse setting. Your Claude Code sessions keep running.
+`./avwrap stop` closes the `agents` session and puts back tmux's own bindings, saved in `~/.local/state/avwrap-tmux-defaults.conf` before avwrap first changed them, and its mouse setting. Your Claude Code sessions keep running.
 
 The two panes are a normal tmux window, so resize or rearrange them as you like.
 
@@ -30,13 +30,15 @@ The two panes are a normal tmux window, so resize or rearrange them as you like.
 
 Agent view opens a session inside its own process. There is no hook, setting or command to replace, so avwrap catches the input before agent view sees it:
 
-1. tmux binds Enter, the right arrow, Ctrl+right arrow and the left click.
+1. tmux binds Enter, the right arrow, Ctrl+right arrow and the left click, including the later presses of a double or triple click.
 2. In the list pane, avwrap reads the screen. If the key or click lands on exactly one session row, it looks up that session's id with `claude agents --json --all` and runs `claude attach <id>` in the right pane.
 3. In every other case the input goes to agent view unchanged: typing a new task, headers, the right pane, a row it can't match.
 
 The bindings live on your usual tmux server. Outside the list's pane they do what tmux does by default, so your other sessions behave as before, with one exception: avwrap turns on tmux's `mouse` option for the whole server, since tmux only lets a binding see clicks with it on. A click then selects the pane under it, and selecting text with the mouse needs Shift held. To keep all this off your usual server, set `AVWRAP_TMUX_SOCKET=<name>` and avwrap uses `tmux -L <name>` instead.
 
 ## Limits
+
+When a session opens in place anyway, `~/.local/state/avwrap.log` says why the key or click went to agent view.
 
 - It reads agent view's screen: the `❯` marker on the selected row, the footer, and the pane title. A Claude Code update can change those. avwrap then passes the input through, and sessions open in place as they do without it.
 - It matches a row to a session by name. When the pane is too narrow to show the whole name and two sessions could match, the session opens in place.

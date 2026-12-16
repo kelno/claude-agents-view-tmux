@@ -4,7 +4,7 @@
   avwrap [OPTIONS]  go to the tmux session "agents", creating it first if it doesn't exist; OPTIONS go to `claude agents` (e.g. --cwd DIR)
   avwrap stop       close the "agents" session and remove avwrap's bindings (the Claude Code sessions themselves keep running)
   avwrap key P K    called by the Enter, Right and Ctrl+Right bindings with the pane P and the key K that was pressed
-  avwrap click P Y  called by the click binding with the pane P and the row Y that was clicked
+  avwrap click P Y  called by the click bindings with the pane P and the row Y that was clicked
 
 It runs on your usual tmux server. Its bindings act only in the list's pane, and let everything else through, but it turns on tmux's
 mouse option for the whole server, since tmux only lets a binding see clicks with it on. Set AVWRAP_TMUX_SOCKET to use another server
@@ -19,6 +19,7 @@ target pane. In every other case, and in every other pane, the key or click goes
 import json
 import logging
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -27,7 +28,14 @@ SOCKET = os.environ.get("AVWRAP_TMUX_SOCKET", "")  # empty: the default tmux ser
 SESSION = "agents"
 LIST_TITLE = "claude agents"  # agent view's terminal title ends with this while it shows the list ("2 awaiting input · claude agents")
 OPENING_KEYS = ("Enter", "Right", "C-Right")  # the keys agent view opens the selected session on
-LOG_PATH = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "avwrap.log")
+# A double or triple click sends its later presses as SecondClick1Pane and TripleClick1Pane, never as MouseDown1Pane, and
+# DoubleClick1Pane passes the second press on again, so each needs catching, or a quick second click opens the session in place.
+PRESSES = ("MouseDown1Pane", "SecondClick1Pane", "TripleClick1Pane")
+REPEATS = ("DoubleClick1Pane",)
+STATE_DIR = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+LOG_PATH = os.path.join(STATE_DIR, "avwrap.log")
+# tmux's own bindings for the keys avwrap takes over, saved the first time, so `avwrap stop` puts back exactly what was there.
+DEFAULTS_PATH = os.path.join(STATE_DIR, f"avwrap-tmux-defaults{'-' + SOCKET if SOCKET else ''}.conf")
 log = logging.getLogger("avwrap")
 OPENING_FOOTERS = ("enter to open", "enter to return", "enter to attach")  # the footer when Enter would open the selected row
 
@@ -39,27 +47,51 @@ def tmux(*args: str, check: bool = False) -> str:
     return subprocess.run([*TMUX, *args], capture_output=True, text=True, check=check).stdout
 
 
+def saved_defaults() -> dict[str, str]:
+    """tmux's own command for each key avwrap takes over, read from tmux before avwrap's first bind and kept in DEFAULTS_PATH."""
+    if not os.path.exists(DEFAULTS_PATH):
+        keys = (*OPENING_KEYS, *PRESSES, *REPEATS)
+        lines = [line for line in tmux("list-keys", "-T", "root").splitlines() if line.split()[3:4] in ([k] for k in keys)]
+        if any("avwrap" in line for line in lines):
+            raise RuntimeError(f"avwrap's bindings are already in tmux, so its own can't be read; restart tmux, or write {DEFAULTS_PATH}")
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(DEFAULTS_PATH, "w") as saved:
+            saved.write("".join(line + "\n" for line in lines if line))
+    with open(DEFAULTS_PATH) as saved:
+        bindings = (re.match(r"bind-key\s+(?:-r\s+)?-T\s+root\s+(\S+)\s+(.*)", line) for line in saved)
+        return {m.group(1): m.group(2) for m in bindings if m}
+
+
 def bind(script: str) -> None:
-    """Install the bindings, each run, so a restarted tmux server gets them back."""
+    """Install the bindings, each run, so a restarted tmux server gets them back.
+
+    In the list's pane they run the script, and everywhere else they do what tmux's own binding did.
+    """
+    defaults = saved_defaults()
+    in_list = "#{!=:#{@avwrap-target},}"
     for key in OPENING_KEYS:
         tmux(
-            "bind-key", "-n", key, "if-shell", "-F", "#{!=:#{@avwrap-target},}",
-            f"run-shell -b 'python3 {script} key #{{pane_id}} {key}'", f"send-keys {key}",
+            "bind-key", "-n", key, "if-shell", "-F", in_list,
+            f"run-shell -b 'python3 {script} key #{{pane_id}} {key}'", defaults.get(key, f"send-keys {key}"),
         )  # fmt: skip
-    # Only a click in the list's pane runs the script; anywhere else it does what tmux's default binding does.
-    tmux("set-option", "-g", "mouse", "on")
-    tmux(
-        "bind-key", "-n", "MouseDown1Pane", "if-shell", "-F", "-t", "=", "#{!=:#{@avwrap-target},}",
-        f"if-shell -t = 'python3 {script} click #{{pane_id}} #{{mouse_y}}' 'select-pane -t =' 'select-pane -t = ; send-keys -M'",
-        "select-pane -t = ; send-keys -M",
-    )  # fmt: skip
+    tmux("set-option", "-g", "mouse", "on")  # tmux only lets a binding see clicks with it on
+    forward = "select-pane -t = ; send-keys -M"  # what tmux does with a click in a pane that asks for the mouse, as agent view does
+    for press in PRESSES:
+        tmux(
+            "bind-key", "-n", press, "if-shell", "-F", "-t", "=", in_list,
+            f"if-shell -t = 'python3 {script} click #{{pane_id}} #{{mouse_y}}' 'select-pane -t =' '{forward}'",
+            defaults.get(press, forward),
+        )  # fmt: skip
+    for repeat in REPEATS:  # its press was the SecondClick1Pane already handled
+        tmux("bind-key", "-n", repeat, "if-shell", "-F", "-t", "=", in_list, "select-pane -t =", defaults.get(repeat, forward))
 
 
 def unbind() -> None:
-    """Put back what bind() changed: tmux has no root binding for Enter or Right, and this is its default click binding."""
-    for key in OPENING_KEYS:
+    """Put back tmux's own bindings and mouse setting."""
+    for key in (*OPENING_KEYS, *PRESSES, *REPEATS):
         tmux("unbind-key", "-n", key)
-    tmux("bind-key", "-n", "MouseDown1Pane", "select-pane -t = ; send-keys -M")
+    if os.path.exists(DEFAULTS_PATH):
+        tmux("source-file", DEFAULTS_PATH)
     tmux("set-option", "-gu", "mouse")
 
 
@@ -123,6 +155,7 @@ def attach_row(pane: str, row: str) -> bool:
         return False
     shell = os.environ.get("SHELL", "sh")
     tmux("respawn-pane", "-k", "-t", target, f"claude attach {hits[0]['id']}; exec {shell}")
+    log.info("opened %s on the right: %r", hits[0]["id"], shown)
     return True
 
 
