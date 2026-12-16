@@ -20,7 +20,7 @@ Agent view itself draws the list and keeps all its features. This tool changes o
 
 It takes you to the tmux session `agents`, creating it first if it doesn't exist: from a plain terminal it attaches, and from inside tmux it switches your client there. Run it again later to come back to the same session. Options after `avwrap` go to `claude agents`, so `./avwrap --cwd ~/code` lists only the sessions started under `~/code`.
 
-In the left pane, open a session the way you would in agent view: Enter, the right arrow, Ctrl+right arrow, or a click on its row. It opens in the right pane. Opening another session replaces it there, and the session you left keeps running.
+In the left pane, open a session the way you would in agent view: Enter, the right arrow, Ctrl+right arrow, or a click on its row. It opens in the right pane, and the keyboard moves there with it. Opening another session replaces it there, and the session you left keeps running.
 
 `./avwrap stop` closes the `agents` session and puts back tmux's own bindings, saved in `~/.local/state/avwrap-tmux-defaults.conf` before avwrap first changed them, and its mouse setting. Your Claude Code sessions keep running.
 
