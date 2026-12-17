@@ -41,6 +41,7 @@ The bindings live on your usual tmux server. Outside the list's pane they do wha
 When a session opens in place anyway, `~/.local/state/avwrap.log` says why the key or click went to agent view.
 
 - It reads agent view's screen: the `❯` marker on the selected row, the footer, and the pane title. A Claude Code update can change those. avwrap then passes the input through, and sessions open in place as they do without it.
+- Enter, → and Ctrl+→ on a selected session open it on the right unless the footer says Enter does something else there (creating a task, expanding a group). On a screen of agent view avwrap doesn't know, where Enter confirms something while a session is selected, it opens that session on the right instead.
 - It matches a row to a session by name. When the pane is too narrow to show the whole name and two sessions could match, the session opens in place.
 - Pressing the left arrow in the right pane opens a second agent view there, because that's what `claude attach` does.
 

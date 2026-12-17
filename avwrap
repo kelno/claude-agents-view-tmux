@@ -43,7 +43,11 @@ log = logging.getLogger("avwrap")
 FRAME_RETRIES = 3  # captures screen() takes again when the task box's frame is missing
 FRAME_RETRY_DELAY = 0.05  # seconds between them
 WATCH_DELAYS = (0.3, 1.0, 2.0, 3.0)  # seconds after a session opens on the right that watch() looks at the list's pane
-OPENING_FOOTERS = ("enter to open", "enter to return", "enter to attach")  # the footer when Enter would open the selected row
+OTHER_ENTER_HINTS = (
+    "enter to create",
+    "enter to expand",
+    "enter to collapse",
+)  # footer hints for an Enter that doesn't open the selected row
 
 
 TMUX = ["tmux", "-L", SOCKET] if SOCKET else ["tmux"]
@@ -217,18 +221,18 @@ def list_rows(lines: list[str]) -> list[str]:
     return lines[: rules[-2]] if len(rules) >= 2 else lines
 
 
-def opens_on_enter(footer: str) -> bool:
-    """Whether agent view's footer says Enter opens the selected row.
+def other_enter(footer: str) -> str | None:
+    """The footer's hint when it says Enter does something other than opening the selected row, else None.
 
-    The hint can come after others, as in "session still running · ctrl+x to stop · enter to open", and a narrow list cuts it to "enter…".
+    Hints are the footer's " · " parts, and a narrow list cuts the last one short ("enter to cre…").
     """
     for hint in footer.split(" · "):
-        if hint.startswith(OPENING_FOOTERS):
-            return True
         cut = hint.removesuffix("…")
-        if cut != hint and cut.startswith("enter") and any(full.startswith(cut) for full in OPENING_FOOTERS):
-            return True
-    return False
+        if hint.startswith(OTHER_ENTER_HINTS) or (
+            cut != hint and len(cut) > len("enter to ") and any(h.startswith(cut) for h in OTHER_ENTER_HINTS)
+        ):
+            return hint
+    return None
 
 
 def key(pane: str, pressed: str) -> None:
@@ -238,8 +242,8 @@ def key(pane: str, pressed: str) -> None:
         lines = [line for line in screen(pane) if line.strip()]
         footer = lines[-1].strip() if lines else ""
         rows = [line for line in list_rows(lines) if line.startswith("❯ ") and row_name(line) is not None]
-        if not opens_on_enter(footer):
-            log.info("passed %s: footer %r", pressed, footer[:60])
+        if hint := other_enter(footer):
+            log.info("passed %s: footer says %r", pressed, hint)
         elif len(rows) != 1:
             log.info("passed %s: %d selected rows", pressed, len(rows))
         else:
