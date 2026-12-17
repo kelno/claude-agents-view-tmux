@@ -185,8 +185,10 @@ def attach_row(pane: str, row: str) -> bool:
     tmux("select-pane", "-t", target)  # the keyboard follows the session, as prefix + arrow would (owner, 2026-12-16)
     log.info("opened %s on the right: %r", hits[0]["id"], shown)
     # Sessions have opened in place right after one opened on the right, with nothing let through. Watch the list's pane for a
-    # moment so the log says when, which may show what does it. A short-lived child, so the binding isn't held up.
-    subprocess.Popen([sys.executable, os.path.realpath(__file__), "watch", pane, shown], start_new_session=True)
+    # moment so the log says when, which may show what does it. Its own output goes nowhere: tmux waits on a click's if-shell until
+    # every holder of its output closes it, so an inherited one kept the list from taking input for the watch's three seconds.
+    watch = [sys.executable, os.path.realpath(__file__), "watch", pane, shown]
+    subprocess.Popen(watch, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return True
 
 
