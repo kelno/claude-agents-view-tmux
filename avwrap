@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -82,14 +83,14 @@ def bind(script: str) -> None:
     for key in OPENING_KEYS:
         tmux(
             "bind-key", "-n", key, "if-shell", "-F", in_list,
-            f"run-shell -b 'python3 {script} key #{{pane_id}} {key}'", defaults.get(key, f"send-keys {key}"),
+            f"run-shell -b '{script} key #{{pane_id}} {key}'", defaults.get(key, f"send-keys {key}"),
         )  # fmt: skip
     tmux("set-option", "-g", "mouse", "on")  # tmux only lets a binding see clicks with it on
     forward = "select-pane -t = ; send-keys -M"  # what tmux does with a click in a pane that asks for the mouse, as agent view does
     for press in PRESSES:
         tmux(
             "bind-key", "-n", press, "if-shell", "-F", "-t", "=", in_list,
-            f"if-shell -t = 'python3 {script} click #{{pane_id}} #{{mouse_y}}' '' '{forward}'",  # opened: the script chose the pane
+            f"if-shell -t = '{script} click #{{pane_id}} #{{mouse_y}}' '' '{forward}'",  # opened: the script chose the pane
             defaults.get(press, forward),
         )  # fmt: skip
     for repeat in REPEATS:  # its press was the SecondClick1Pane already handled
@@ -128,7 +129,9 @@ def start(agent_args: list[str]) -> None:
         tmux("resize-pane", "-t", left, "-x", str(LIST_WIDTH))  # the right slot takes the rest
         tmux("set-option", "-p", "-t", left, "@avwrap-target", right)
         tmux("select-pane", "-t", left)
-    bind(os.path.realpath(__file__))
+    # The path it was started by, such as /run/current-system/sw/bin/avwrap, which stays valid when an update replaces the
+    # package, rather than the package's own path, which a garbage collection can remove under live bindings.
+    bind(shutil.which(sys.argv[0]) if os.sep not in sys.argv[0] else os.path.abspath(sys.argv[0]))
     if os.environ.get("TMUX"):
         os.execvp(TMUX[0], [*TMUX, "switch-client", "-t", SESSION])
     os.execvp(TMUX[0], [*TMUX, "attach", "-t", SESSION])

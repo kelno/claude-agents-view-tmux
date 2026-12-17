@@ -10,7 +10,9 @@ Agent view itself draws the list and keeps all its features. This tool changes o
 
 - Claude Code with agent view (tested with 2.1.337)
 - tmux 3.2 or later (tested with 3.7b)
-- Python 3.10 or later, as `python3`
+- Python 3.10 or later, as `python3`, unless you install it with Nix
+
+With Nix, `nix run github:kelno/claude-agents-view-tmux` runs it, and the flake's `packages.<system>.default` installs it.
 
 ## Use
 
