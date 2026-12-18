@@ -5,6 +5,7 @@
   avwrap stop       close the "agents" session and remove avwrap's bindings (the Claude Code sessions themselves keep running)
   avwrap key P K    called by the Enter, Right and Ctrl+Right bindings with the pane P and the key K that was pressed
   avwrap click P Y  called by the click bindings with the pane P and the row Y that was clicked
+  avwrap later P R  started when the session on row R (a line, or "selected") isn't listed yet, to open it once it is
   avwrap watch P S  started after S opened on the right, to log a session opening in place in the list's pane P
 
 It runs on your usual tmux server. Its bindings act only in the list's pane, and let everything else through, but it turns on tmux's
@@ -26,7 +27,6 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
 
 SOCKET = os.environ.get("AVWRAP_TMUX_SOCKET", "")  # empty: the default tmux server
 SESSION = "agents"
@@ -42,8 +42,8 @@ LOG_PATH = os.path.join(STATE_DIR, "avwrap.log")
 # tmux's own bindings for the keys avwrap takes over, saved the first time, so `avwrap stop` puts back exactly what was there.
 DEFAULTS_PATH = os.path.join(STATE_DIR, f"avwrap-tmux-defaults{'-' + SOCKET if SOCKET else ''}.conf")
 log = logging.getLogger("avwrap")
-LOOKUP_RETRIES = 8  # times attach_row() reads the row again when no session has its name
-LOOKUP_RETRY_DELAY = 0.25  # seconds between them
+LATER_TIMEOUT = 15  # seconds `avwrap later` waits for a session the list shows to be listed by `claude agents --json`
+LATER_DELAY = 0.5  # seconds between its looks
 FRAME_RETRIES = 3  # captures screen() takes again when the task box's frame is missing
 FRAME_RETRY_DELAY = 0.05  # seconds between them
 WATCH_DELAYS = (0.3, 1.0, 2.0, 3.0)  # seconds after a session opens on the right that watch() looks at the list's pane
@@ -160,12 +160,13 @@ def row_name(row: str) -> str | None:
     return shown if len(shown) >= 3 else None
 
 
-def attach_row(pane: str, read_row: Callable[[], str]) -> bool:
-    """Open the session shown on the list row `read_row` reads, in the target pane.
+def attach_row(pane: str, where: str) -> bool:
+    """Open the session shown on the list row at `where` (a line number, or "selected"), in the target pane.
 
-    A session just created shows in the list before `claude agents --json` has it under that name, first under its task and then
-    under the name Claude gives it, and the list can lag behind that rename. So when no session matches, the row is read again for
-    a moment, until the list and the session list agree.
+    A session just created shows in the list before `claude agents --json` has it under that name: first under its task and then
+    under the name Claude gives it, the list can lag behind that rename, and a session started elsewhere can show a few seconds
+    before it's listed (owner, 2026-12-18). So when no session matches, the input is kept from agent view, and `avwrap later` reads
+    the row again in the background until a session matches, and opens it on the right then.
 
     Returns:
         False when the pane isn't showing the list or the row isn't exactly one session, so the caller lets agent view have it.
@@ -178,34 +179,79 @@ def attach_row(pane: str, read_row: Callable[[], str]) -> bool:
     if not target or not title.endswith(LIST_TITLE):
         log.info("passed: pane title %r isn't the list's", title)
         return False
-    for attempt in range(LOOKUP_RETRIES + 1):
-        if attempt:
-            time.sleep(LOOKUP_RETRY_DELAY)
-        row = read_row()
-        shown = row_name(row)
-        if shown is None:
-            log.info("passed: not a session row: %r", row.strip())
-            return False
-        # Finished sessions only show up with --all, along with older sessions of the same name (a restarted "Chief*"), which
-        # agent view folds away. So a name matching several sessions goes to the one plain --json lists.
-        hits = sessions_named(shown, "--all")
-        if len(hits) > 1:
-            hits = sessions_named(shown)
-        if hits:
-            break
-    if len(hits) != 1:  # two sessions could still match, and opening the wrong one is worse than opening in place
+    row = read_row(pane, where)
+    shown = row_name(row)
+    if shown is None:
+        log.info("passed: not a session row: %r", row.strip())
+        return False
+    hits = sessions_shown(shown)
+    if not hits:
+        log.info("waiting for a session named %r to be listed", shown)
+        background("later", pane, where)
+        return True
+    if len(hits) > 1:  # two sessions could still match, and opening the wrong one is worse than opening in place
         log.info("passed: %d sessions match %r", len(hits), shown)
         return False
-    shell = os.environ.get("SHELL", "sh")
-    tmux("respawn-pane", "-k", "-t", target, f"claude attach {hits[0]['id']}; exec {shell}")
-    tmux("select-pane", "-t", target)  # the keyboard follows the session, as prefix + arrow would (owner, 2026-12-16)
-    log.info("opened %s on the right: %r", hits[0]["id"], shown)
-    # Sessions have opened in place right after one opened on the right, with nothing let through. Watch the list's pane for a
-    # moment so the log says when, which may show what does it. Its own output goes nowhere: tmux waits on a click's if-shell until
-    # every holder of its output closes it, so an inherited one kept the list from taking input for the watch's three seconds.
-    watch = [sys.executable, os.path.realpath(__file__), "watch", pane, shown]
-    subprocess.Popen(watch, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    open_on_right(pane, target, hits[0]["id"], shown)
     return True
+
+
+def later(pane: str, where: str) -> None:
+    """Open the row's session on the right once `claude agents --json` lists it, for up to LATER_TIMEOUT seconds."""
+    target = tmux("show-options", "-pqv", "-t", pane, "@avwrap-target").strip()
+    deadline = time.monotonic() + LATER_TIMEOUT
+    shown = None
+    while time.monotonic() < deadline:
+        time.sleep(LATER_DELAY)
+        shown = row_name(read_row(pane, where))
+        if shown is None:
+            log.info("stopped waiting: the row isn't a session any more")
+            return
+        hits = sessions_shown(shown)
+        if len(hits) == 1:
+            open_on_right(pane, target, hits[0]["id"], shown)
+            return
+        if len(hits) > 1:
+            log.info("stopped waiting: %d sessions match %r", len(hits), shown)
+            return
+    log.warning("gave up: no session named %r listed after %ds; the input was dropped", shown, LATER_TIMEOUT)
+
+
+def read_row(pane: str, where: str) -> str:
+    """The list row at `where`: a line number, or "selected" for the one selected session row ("" when there isn't exactly one)."""
+    rows = list_rows(screen(pane))
+    if where == "selected":
+        selected = [line for line in rows if line.startswith("❯ ") and row_name(line) is not None]
+        return selected[0] if len(selected) == 1 else ""
+    y = int(where)
+    return rows[y] if y < len(rows) else ""
+
+
+def sessions_shown(shown: str) -> list[dict]:
+    """The sessions a row showing `shown` can be.
+
+    Finished sessions only show up with --all, along with older sessions of the same name (a restarted "Chief*"), which agent view
+    folds away. So a name matching several sessions goes to the one plain --json lists.
+    """
+    hits = sessions_named(shown, "--all")
+    return sessions_named(shown) if len(hits) > 1 else hits
+
+
+def open_on_right(pane: str, target: str, session: str, shown: str) -> None:
+    shell = os.environ.get("SHELL", "sh")
+    tmux("respawn-pane", "-k", "-t", target, f"claude attach {session}; exec {shell}")
+    tmux("select-pane", "-t", target)  # the keyboard follows the session, as prefix + arrow would (owner, 2026-12-16)
+    log.info("opened %s on the right: %r", session, shown)
+    # Sessions have opened in place right after one opened on the right, with nothing let through. Watch the list's pane for a
+    # moment so the log says when, which may show what does it.
+    background("watch", pane, shown)
+
+
+def background(*args: str) -> None:
+    """Run avwrap with `args` apart from this process. Its output goes nowhere: tmux waits on a click's if-shell until every
+    holder of its output closes it, so an inherited one kept the list from taking input while the child ran."""
+    command = [sys.executable, os.path.realpath(__file__), *args]
+    subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
 def framed(lines: list[str]) -> bool:
@@ -253,12 +299,6 @@ def other_enter(footer: str) -> str | None:
     return None
 
 
-def selected_row(pane: str) -> str | None:
-    """The list's selected session row, when exactly one is."""
-    rows = [line for line in list_rows(screen(pane)) if line.startswith("❯ ") and row_name(line) is not None]
-    return rows[0] if len(rows) == 1 else None
-
-
 def key(pane: str, pressed: str) -> None:
     """Open the selected session on the right, or pass the key to agent view. On an error the key still goes through, and tmux shows it."""
     opened = False
@@ -271,7 +311,7 @@ def key(pane: str, pressed: str) -> None:
         elif len(rows) != 1:
             log.info("passed %s: %d selected rows", pressed, len(rows))
         else:
-            opened = attach_row(pane, lambda: selected_row(pane) or rows[0])
+            opened = attach_row(pane, "selected")
     except Exception:
         log.exception("passed %s: avwrap failed", pressed)  # logged here too, since tmux shows run-shell's output only briefly
         raise
@@ -286,7 +326,7 @@ def click(pane: str, y: int) -> bool:
     if y >= len(rows):
         log.info("passed click: line %d is below the list's %d lines (the task box or the footer)", y, len(rows))
         return False
-    return attach_row(pane, lambda: (list_rows(screen(pane)) + [""] * (y + 1))[y])
+    return attach_row(pane, str(y))
 
 
 def watch(pane: str, opened: str) -> None:
@@ -309,6 +349,8 @@ if __name__ == "__main__":
         tmux("kill-session", "-t", SESSION)
     elif len(sys.argv) == 4 and sys.argv[1] == "key" and sys.argv[3] in OPENING_KEYS:
         key(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 4 and sys.argv[1] == "later":
+        later(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "watch":
         watch(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "click":
