@@ -148,6 +148,21 @@ def unbind() -> None:
     tmux("set-option", "-gu", "mouse")
 
 
+def list_loop(script: str, agent_args: list[str]) -> str:
+    """The left pane's shell loop: agent view, then once it exits, Enter reopens it and Escape or Ctrl+D close avwrap (owner,
+    2026-12-19). The prompt reads single keys, so other keys do nothing, and an arrow's escape sequence isn't taken for Escape."""
+    agents = " ".join(["claude", "agents", *(shlex.quote(a) for a in agent_args)])
+    stop = " ".join([*([f"AVWRAP_TMUX_SOCKET={shlex.quote(SOCKET)}"] if SOCKET else []), shlex.quote(script), "stop"])
+    return (
+        f"while :; do {agents}; clear; printf 'Agent view closed.\\nEnter reopens it.\\nEscape or Ctrl+D closes avwrap.\\n'; "
+        "while IFS= read -rsn1 key; do "
+        'if [ -z "$key" ]; then break; fi; '
+        "if [ \"$key\" = $'\\x04' ]; then " + stop + "; exit; fi; "
+        'if [ "$key" = $\'\\e\' ]; then IFS= read -rsn8 -t 0.05 rest; if [ -z "$rest" ]; then ' + stop + "; exit; fi; fi; "
+        "done; done"
+    )
+
+
 def client_size() -> list[str]:
     """new-session's size options for the client about to show the session.
 
@@ -160,20 +175,19 @@ def client_size() -> list[str]:
 
 
 def start(agent_args: list[str]) -> None:
+    # The path it was started by, such as /run/current-system/sw/bin/avwrap, which stays valid when an update replaces the
+    # package, rather than the package's own path, which a garbage collection can remove under live bindings.
+    script = shutil.which(sys.argv[0]) if os.sep not in sys.argv[0] else os.path.abspath(sys.argv[0])
     if subprocess.run([*TMUX, "has-session", "-t", SESSION], check=False, capture_output=True).returncode != 0:
         shell = os.environ.get("SHELL", "sh")
-        # Left slot: agent view, reopened if it exits. Right slot: a shell until a session is opened.
-        agents = " ".join(["claude", "agents", *(shlex.quote(a) for a in agent_args)])
-        list_loop = f"while :; do {agents}; printf 'Agent view closed. Press Enter to reopen it.'; read -r _; done"
-        tmux("new-session", "-d", *client_size(), "-s", SESSION, "-n", "agents", "bash", "-c", list_loop, check=True)
+        # Left slot: agent view, and when it exits, a prompt to reopen it or close avwrap. Right slot: a shell until a session is
+        # opened.
+        tmux("new-session", "-d", *client_size(), "-s", SESSION, "-n", "agents", "bash", "-c", list_loop(script, agent_args), check=True)
         left = tmux("display", "-p", "-t", f"{SESSION}:0.0", "#{pane_id}").strip()
         right = tmux("split-window", "-h", "-P", "-F", "#{pane_id}", "-t", left, shell).strip()
         tmux("resize-pane", "-t", left, "-x", str(LIST_WIDTH))  # the right slot takes the rest
         tmux("set-option", "-p", "-t", left, "@avwrap-target", right)
         tmux("select-pane", "-t", left)
-    # The path it was started by, such as /run/current-system/sw/bin/avwrap, which stays valid when an update replaces the
-    # package, rather than the package's own path, which a garbage collection can remove under live bindings.
-    script = shutil.which(sys.argv[0]) if os.sep not in sys.argv[0] else os.path.abspath(sys.argv[0])
     bind(script)
     keep_width(script)
     if os.environ.get("TMUX"):
