@@ -6,6 +6,7 @@
   avwrap key P K    called by the Enter, Right and Ctrl+Right bindings with the pane P and the key K that was pressed
   avwrap click P Y  called by the click bindings with the pane P and the row Y that was clicked
   avwrap later P R  started when the session on row R (a line, or "selected") isn't listed yet, to open it once it is
+  avwrap fit E      called by the session's hooks when its window was resized (E = resized) or its layout changed (E = layout)
   avwrap watch P S  started after S opened on the right, to log a session opening in place in the list's pane P
 
 It runs on your usual tmux server. Its bindings act only in the list's pane, and let everything else through, but it turns on tmux's
@@ -104,6 +105,40 @@ def bind(script: str) -> None:
         tmux("bind-key", "-n", repeat, "if-shell", "-F", "-t", "=", in_list, "select-pane -t =", defaults.get(repeat, forward))
 
 
+def keep_width(script: str) -> None:
+    """Keep the list's width when the window changes size, so the right pane takes the change (owner, 2026-12-19).
+
+    tmux shares a window's resize between its panes in proportion to their widths. The width kept is the list's width whenever the
+    window last changed layout at an unchanged size, which is how a border dragged by the user sets a new one.
+    """
+    tmux("set-hook", "-t", SESSION, "window-resized", f"run-shell -b '{script} fit resized'")
+    tmux("set-hook", "-t", SESSION, "window-layout-changed", f"run-shell -b '{script} fit layout'")
+    fit("layout")
+
+
+def list_pane() -> str | None:
+    """The pane id of the list in the session, the one with @avwrap-target set."""
+    panes = tmux("list-panes", "-s", "-t", SESSION, "-F", "#{pane_id} #{@avwrap-target}").split("\n")
+    return next((line.split()[0] for line in panes if len(line.split()) == 2), None)
+
+
+def fit(event: str) -> None:
+    """After a window resize, give the list back the width kept. After another layout change, keep the list's new width."""
+    pane = list_pane()
+    if pane is None:
+        return
+    window, width = tmux("display", "-p", "-t", pane, "#{window_width} #{pane_width}").split()
+    kept_window = tmux("show-options", "-qv", "-t", SESSION, "@avwrap-window-width").strip()
+    kept_width = tmux("show-options", "-qv", "-t", SESSION, "@avwrap-list-width").strip()
+    if event == "resized" and kept_width:
+        tmux("resize-pane", "-t", pane, "-x", kept_width)  # before the window width is kept, so a layout check then reads it back
+    elif event == "layout" and kept_window not in ("", window):
+        return  # the window's own resize, whose hook puts the width back
+    else:
+        tmux("set-option", "-t", SESSION, "@avwrap-list-width", width)
+    tmux("set-option", "-t", SESSION, "@avwrap-window-width", window)
+
+
 def unbind() -> None:
     """Put back tmux's own bindings and mouse setting."""
     for key in (*OPENING_KEYS, *PRESSES, *REPEATS):
@@ -138,7 +173,9 @@ def start(agent_args: list[str]) -> None:
         tmux("select-pane", "-t", left)
     # The path it was started by, such as /run/current-system/sw/bin/avwrap, which stays valid when an update replaces the
     # package, rather than the package's own path, which a garbage collection can remove under live bindings.
-    bind(shutil.which(sys.argv[0]) if os.sep not in sys.argv[0] else os.path.abspath(sys.argv[0]))
+    script = shutil.which(sys.argv[0]) if os.sep not in sys.argv[0] else os.path.abspath(sys.argv[0])
+    bind(script)
+    keep_width(script)
     if os.environ.get("TMUX"):
         os.execvp(TMUX[0], [*TMUX, "switch-client", "-t", SESSION])
     os.execvp(TMUX[0], [*TMUX, "attach", "-t", SESSION])
@@ -353,6 +390,8 @@ if __name__ == "__main__":
         tmux("kill-session", "-t", SESSION)
     elif len(sys.argv) == 4 and sys.argv[1] == "key" and sys.argv[3] in OPENING_KEYS:
         key(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 3 and sys.argv[1] == "fit" and sys.argv[2] in ("resized", "layout"):
+        fit(sys.argv[2])
     elif len(sys.argv) == 4 and sys.argv[1] == "later":
         later(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "watch":

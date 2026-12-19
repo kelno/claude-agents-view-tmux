@@ -26,7 +26,7 @@ In the left pane, open a session the way you would in agent view: Enter, the rig
 
 `./avwrap stop` closes the `agents` session and puts back tmux's own bindings, saved in `~/.local/state/avwrap-tmux-defaults.conf` before avwrap first changed them, and its mouse setting. Your Claude Code sessions keep running.
 
-avwrap creates the list 49 columns wide, with the right pane taking the rest. The two panes are a normal tmux window, so resize or rearrange them as you like.
+avwrap creates the list 49 columns wide, with the right pane taking the rest. When the window changes size, the list keeps its width and the right pane takes the change; drag the border between them and the list keeps its new width. The two panes are a normal tmux window, so resize or rearrange them as you like.
 
 ## How it works
 
