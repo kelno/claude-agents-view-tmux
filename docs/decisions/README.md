@@ -10,3 +10,4 @@ Why avwrap is the way it is: one record per topic, each saying what holds now, w
 - [D-06](D-06.md) The session and its panes
 - [D-07](D-07.md) The log
 - [D-08](D-08.md) Packaging
+- [D-09](D-09.md) Opening session links in the right pane

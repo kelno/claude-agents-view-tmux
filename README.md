@@ -26,6 +26,8 @@ In the left pane, open a session the way you would in agent view: Enter, the rig
 
 If agent view quits in the left pane, the pane says so: Enter reopens it, and Escape or Ctrl+D closes avwrap, as `./avwrap stop` does.
 
+`./avwrap open URL` opens a link to a Claude Code session running on this PC in the right pane, and any other link in the browser `AVWRAP_BROWSER` names. Set it as your system's handler for web links, and a session link clicked in a terminal opens on the right; for that, tmux needs `set -as terminal-features ',*:hyperlinks'` and the terminal has to allow escape-sequence links (D-09).
+
 `./avwrap stop` closes the `agents` session and puts back tmux's own bindings, saved in `~/.local/state/avwrap-tmux-defaults.conf` before avwrap first changed them, and its mouse setting. Your Claude Code sessions keep running.
 
 avwrap creates the list 49 columns wide, with the right pane taking the rest. When the window changes size, the list keeps its width and the right pane takes the change; drag the border between them and the list keeps its new width. The two panes are a normal tmux window, so resize or rearrange them as you like.
