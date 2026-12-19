@@ -31,7 +31,7 @@ import time
 
 SOCKET = os.environ.get("AVWRAP_TMUX_SOCKET", "")  # empty: the default tmux server
 SESSION = "agents"
-LIST_WIDTH = 49  # columns of the list on the left when avwrap creates the session (owner, 2026-12-16)
+LIST_WIDTH = 49  # columns of the list on the left when avwrap creates the session (D-06)
 LIST_TITLE = "claude agents"  # agent view's terminal title ends with this while it shows the list ("2 awaiting input · claude agents")
 OPENING_KEYS = ("Enter", "Right", "C-Right")  # the keys agent view opens the selected session on
 # A double or triple click sends its later presses as SecondClick1Pane and TripleClick1Pane, never as MouseDown1Pane, and
@@ -106,7 +106,7 @@ def bind(script: str) -> None:
 
 
 def keep_width(script: str) -> None:
-    """Keep the list's width when the window changes size, so the right pane takes the change (owner, 2026-12-19).
+    """Keep the list's width when the window changes size, so the right pane takes the change (D-06).
 
     tmux shares a window's resize between its panes in proportion to their widths. The width kept is the list's width whenever the
     window last changed layout at an unchanged size, which is how a border dragged by the user sets a new one.
@@ -149,8 +149,10 @@ def unbind() -> None:
 
 
 def list_loop(script: str, agent_args: list[str]) -> str:
-    """The left pane's shell loop: agent view, then once it exits, Enter reopens it and Escape or Ctrl+D close avwrap (owner,
-    2026-12-19). The prompt reads single keys, so other keys do nothing, and an arrow's escape sequence isn't taken for Escape."""
+    """The left pane's shell loop: agent view, then once it exits, Enter reopens it and Escape or Ctrl+D close avwrap (D-06).
+
+    The prompt reads single keys, so other keys do nothing, and an arrow's escape sequence isn't taken for Escape.
+    """
     agents = " ".join(["claude", "agents", *(shlex.quote(a) for a in agent_args)])
     stop = " ".join([*([f"AVWRAP_TMUX_SOCKET={shlex.quote(SOCKET)}"] if SOCKET else []), shlex.quote(script), "stop"])
     return (
@@ -220,7 +222,7 @@ def attach_row(pane: str, where: str) -> bool:
 
     A session just created shows in the list before `claude agents --json` has it under that name: first under its task and then
     under the name Claude gives it, the list can lag behind that rename, and a session started elsewhere can show a few seconds
-    before it's listed (owner, 2026-12-18). So when no session matches, the input is kept from agent view, and `avwrap later` reads
+    before it's listed (D-05). So when no session matches, the input is kept from agent view, and `avwrap later` reads
     the row again in the background until a session matches, and opens it on the right then.
 
     Returns:
@@ -295,7 +297,7 @@ def sessions_shown(shown: str) -> list[dict]:
 def open_on_right(pane: str, target: str, session: str, shown: str) -> None:
     shell = os.environ.get("SHELL", "sh")
     tmux("respawn-pane", "-k", "-t", target, f"claude attach {session}; exec {shell}")
-    tmux("select-pane", "-t", target)  # the keyboard follows the session, as prefix + arrow would (owner, 2026-12-16)
+    tmux("select-pane", "-t", target)  # the keyboard follows the session (D-06)
     log.info("opened %s on the right: %r", session, shown)
     # Sessions have opened in place right after one opened on the right, with nothing let through. Watch the list's pane for a
     # moment so the log says when, which may show what does it.
@@ -317,7 +319,7 @@ def screen(pane: str) -> list[str]:
     """The list's pane as it shows now, every line kept so a click's row number matches.
 
     A capture has come back without the task box's frame, the two rule lines list_rows() relies on, maybe while agent view redraws
-    (owner, 2026-12-16), so capture again briefly before going on without it.
+    (D-03), so capture again briefly before going on without it.
     """
     lines = tmux("capture-pane", "-p", "-t", pane).splitlines()
     for _ in range(FRAME_RETRIES):
