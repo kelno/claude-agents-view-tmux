@@ -63,6 +63,15 @@ OTHER_ENTER_HINTS = (
 TMUX = ["tmux", "-L", SOCKET] if SOCKET else ["tmux"]
 
 
+def find_tmux_dir() -> None:
+    """Point tmux at $XDG_RUNTIME_DIR when its server lives there and nothing says so, as when a background session opens a link (D-09)."""
+    if os.environ.get("TMUX") or os.environ.get("TMUX_TMPDIR") or not os.environ.get("XDG_RUNTIME_DIR"):
+        return
+    name = f"tmux-{os.getuid()}/{SOCKET or 'default'}"
+    if not os.path.exists(os.path.join("/tmp", name)) and os.path.exists(os.path.join(os.environ["XDG_RUNTIME_DIR"], name)):
+        os.environ["TMUX_TMPDIR"] = os.environ["XDG_RUNTIME_DIR"]
+
+
 def tmux(*args: str, check: bool = False) -> str:
     return subprocess.run([*TMUX, *args], capture_output=True, text=True, check=check).stdout
 
@@ -305,6 +314,7 @@ def open_link(url: str) -> None:
     Each running session's file in SESSIONS_DIR holds its Remote Control id (`bridgeSessionId`), which its link carries, next to
     the id `claude attach` takes (`jobId`, background sessions only).
     """
+    find_tmux_dir()
     match = SESSION_LINK.match(url)
     session = running_session(match.group(1)) if match else None
     pane = list_pane() if session else None
