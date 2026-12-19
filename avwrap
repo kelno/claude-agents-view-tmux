@@ -73,7 +73,11 @@ def saved_defaults() -> dict[str, str]:
             saved.write("".join(line + "\n" for line in lines if line))
     with open(DEFAULTS_PATH) as saved:
         bindings = (re.match(r"bind-key\s+(?:-r\s+)?-T\s+root\s+(\S+)\s+(.*)", line) for line in saved)
-        return {m.group(1): m.group(2) for m in bindings if m}
+        # list-keys writes a binding's commands for a config file, joined by "\;", but avwrap hands each one to if-shell
+        # as a single command string, where "\;" is a literal ";" argument: a plain click outside the list then ran
+        # "select-pane -t = ; send-keys -M" as one select-pane, which tmux refused ("too many arguments"), and the click
+        # never reached the pane. A bare ";" is what joins commands inside a command string.
+        return {m.group(1): m.group(2).replace(" \\; ", " ; ") for m in bindings if m}
 
 
 def bind(script: str) -> None:
