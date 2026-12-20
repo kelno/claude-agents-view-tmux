@@ -2,7 +2,8 @@
 """Claude Code's agent view in a tmux split: the list stays in the left pane, and the session you open shows in the right pane.
 
   avwrap [OPTIONS]  go to the tmux session "agents", creating it first if it doesn't exist; OPTIONS go to `claude agents` (e.g. --cwd DIR)
-  avwrap open URL   open a link to a Claude Code session running here in the right pane, any other link in $AVWRAP_BROWSER
+  avwrap open URL   open a link to a Claude Code session running here in the right pane, then run $AVWRAP_RAISE to bring its
+                    terminal to the front; any other link opens in $AVWRAP_BROWSER
   avwrap stop       close the "agents" session and remove avwrap's bindings (the Claude Code sessions themselves keep running)
   avwrap key P K    called by the Enter, Right and Ctrl+Right bindings with the pane P and the key K that was pressed
   avwrap click P Y  called by the click bindings with the pane P and the row Y that was clicked
@@ -322,6 +323,7 @@ def open_link(url: str) -> None:
         target = tmux("show-options", "-pqv", "-t", pane, "@avwrap-target").strip()
         open_on_right(pane, target, session["jobId"], session.get("name") or session["jobId"])
         tmux("select-window", "-t", pane)
+        raise_terminal()
         return
     if match:
         log.info(
@@ -331,6 +333,19 @@ def open_link(url: str) -> None:
     if not browser:
         raise SystemExit("avwrap open: set AVWRAP_BROWSER to the browser for links that aren't a session running here")
     os.execvp("sh", ["sh", "-c", f'{browser} "$1"', "sh", url])
+
+
+def raise_terminal() -> None:
+    """Bring the terminal showing the agents session to the front, through the desktop's own command in AVWRAP_RAISE, run with
+    the process id of each tmux client attached to the session, or none when no terminal shows it (D-09). A link opened from
+    another app otherwise lands on the right out of sight."""
+    command = os.environ.get("AVWRAP_RAISE")
+    if not command:
+        return
+    clients = tmux("list-clients", "-t", f"={SESSION}", "-F", "#{client_pid}").split()
+    result = subprocess.run([*shlex.split(command), *clients], capture_output=True, text=True, check=False)
+    if result.returncode:
+        log.error("AVWRAP_RAISE failed (exit %d): %s", result.returncode, result.stderr.strip())
 
 
 def running_session(link_id: str) -> dict | None:
