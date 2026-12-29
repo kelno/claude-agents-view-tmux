@@ -2,8 +2,8 @@
 """Claude Code's agent view in a tmux split: the list stays in the left pane, and the session you open shows in the right pane.
 
   avwrap [OPTIONS]  go to the tmux session "agents", creating it first if it doesn't exist; OPTIONS go to `claude agents` (e.g. --cwd DIR)
-  avwrap open URL   open a link to a Claude Code session running here in the right pane, then run $AVWRAP_RAISE to bring its
-                    terminal to the front; any other link opens in $AVWRAP_BROWSER
+  avwrap open URL   open a link to a background session of this PC, running or stopped, in the right pane, then run
+                    $AVWRAP_RAISE to bring its terminal to the front; any other link opens in $AVWRAP_BROWSER
   avwrap stop       close the "agents" session and remove avwrap's bindings (the Claude Code sessions themselves keep running)
   avwrap key P K    called by the Enter, Right and Ctrl+Right bindings with the pane P and the key K that was pressed
   avwrap click P Y  called by the click bindings with the pane P and the row Y that was clicked
@@ -42,10 +42,10 @@ PRESSES = ("MouseDown1Pane", "SecondClick1Pane", "TripleClick1Pane")
 REPEATS = ("DoubleClick1Pane",)
 STATE_DIR = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
 LOG_PATH = os.path.join(STATE_DIR, "avwrap.log")
-SESSIONS_DIR = os.path.join(
-    os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "sessions"
-)  # one file per running session
-SESSION_LINK = re.compile(r"^https://claude\.ai/code/(session_[A-Za-z0-9]+)")  # a session's Remote Control link
+JOBS_DIR = os.path.join(
+    os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "jobs"
+)  # one folder per background session, running or stopped, named by the id `claude attach` takes
+SESSION_LINK = re.compile(r"^https://claude\.ai/code/session_([A-Za-z0-9]+)")  # a session's Remote Control link
 # tmux's own bindings for the keys avwrap takes over, saved the first time, so `avwrap stop` puts back exactly what was there.
 DEFAULTS_PATH = os.path.join(STATE_DIR, f"avwrap-tmux-defaults{'-' + SOCKET if SOCKET else ''}.conf")
 log = logging.getLogger("avwrap")
@@ -310,28 +310,34 @@ def sessions_shown(shown: str) -> list[dict]:
 
 
 def open_link(url: str) -> None:
-    """Open a link to a Claude Code session running here in the right pane, and any other link in the browser (D-09).
+    """Open a link to a background session of this PC, running or stopped, in the right pane, and any other link in the browser (D-09).
 
-    Each running session's file in SESSIONS_DIR holds its Remote Control id (`bridgeSessionId`), which its link carries, next to
-    the id `claude attach` takes (`jobId`, background sessions only).
+    A session already open in a pane is brought into view there instead of being opened again.
     """
     find_tmux_dir()
     match = SESSION_LINK.match(url)
-    session = running_session(match.group(1)) if match else None
+    session = linked_session(match.group(1)) if match else None
     pane = list_pane() if session else None
     if session and pane:
-        target = tmux("show-options", "-pqv", "-t", pane, "@avwrap-target").strip()
-        open_on_right(pane, target, session["jobId"], session.get("name") or session["jobId"])
-        tmux("select-window", "-t", pane)
+        job, shown = session
+        if already := pane_showing(job):
+            log.info("%s is already open in %s: %r", job, already, shown)
+            tmux("select-pane", "-t", already)
+        else:
+            target = tmux("show-options", "-pqv", "-t", pane, "@avwrap-target").strip()
+            open_on_right(pane, target, job, shown)
+        tmux("select-window", "-t", already or pane)
         raise_terminal()
         return
     if match:
         log.info(
-            "link to %s opened in the browser: %s", match.group(1), "no agents session" if session else "no background session here has it"
+            "link to %s opened in the browser: %s",
+            match.group(1),
+            "no agents session" if session else "no background session of this PC has it",
         )
     browser = os.environ.get("AVWRAP_BROWSER") or os.environ.get("BROWSER")
     if not browser:
-        raise SystemExit("avwrap open: set AVWRAP_BROWSER to the browser for links that aren't a session running here")
+        raise SystemExit("avwrap open: set AVWRAP_BROWSER to the browser for links that aren't a session of this PC")
     os.execvp("sh", ["sh", "-c", f'{browser} "$1"', "sh", url])
 
 
@@ -348,40 +354,41 @@ def raise_terminal() -> None:
         log.error("AVWRAP_RAISE failed (exit %d): %s", result.returncode, result.stderr.strip())
 
 
-def running_session(link_id: str) -> dict | None:
-    """The background session running here whose Remote Control id is `link_id`."""
+def linked_session(link_id: str) -> tuple[str, str] | None:
+    """The id `claude attach` takes, and the name, of this PC's background session whose link carries `link_id`.
+
+    Claude Code keeps the link's id in the session's job record as `cse_…`, where the link has `session_…`.
+    """
     try:
-        names = os.listdir(SESSIONS_DIR)
+        jobs = os.listdir(JOBS_DIR)
     except FileNotFoundError:
         return None
-    for name in names:
-        if not name.endswith(".json"):
-            continue
+    for job in jobs:
         try:
-            with open(os.path.join(SESSIONS_DIR, name)) as file:
-                session = json.load(file)
+            with open(os.path.join(JOBS_DIR, job, "state.json")) as file:
+                state = json.load(file)
         except (OSError, ValueError):
-            continue  # a session file being written or removed as we read
-        if session.get("bridgeSessionId") == link_id and session.get("jobId") and process_alive(session.get("pid")):
-            return session
+            continue  # not a job's folder, or a record being written as we read
+        if (state.get("bridgeSessionId") or "").partition("_")[2] == link_id:
+            return job, state.get("name") or job
     return None
 
 
-def process_alive(pid: object) -> bool:
-    if not isinstance(pid, int):
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+def pane_showing(session: str) -> str | None:
+    """The pane of the agents session where `claude attach` is showing `session`. Going back to the list with ← ends that process."""
+    shown = subprocess.run(["ps", "-A", "-o", "tty=,args="], capture_output=True, text=True, check=True).stdout
+    ttys = {line.split()[0] for line in shown.splitlines() if line.split()[-2:] == ["attach", session]}
+    for line in tmux("list-panes", "-s", "-t", f"={SESSION}", "-F", "#{pane_id} #{pane_tty}").splitlines():
+        pane, tty = line.split()
+        if tty.removeprefix("/dev/") in ttys:
+            return pane
+    return None
 
 
 def open_on_right(pane: str, target: str, session: str, shown: str) -> None:
     shell = os.environ.get("SHELL", "sh")
-    tmux("respawn-pane", "-k", "-t", target, f"claude attach {session}; exec {shell}")
+    # The id goes as an argument, not into the command's text, since it's read from Claude Code's files.
+    tmux("respawn-pane", "-k", "-t", target, "sh", "-c", 'claude attach "$1"; exec "$2"', "sh", session, shell)
     tmux("select-pane", "-t", target)  # the keyboard follows the session (D-06)
     log.info("opened %s on the right: %r", session, shown)
     # Sessions have opened in place right after one opened on the right, with nothing let through. Watch the list's pane for a
